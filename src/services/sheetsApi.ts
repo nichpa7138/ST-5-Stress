@@ -13,19 +13,202 @@ export interface RealtimeSheetsPayload {
   syncedAt: string;
 }
 
-export async function fetchPublicRealtimeData(): Promise<RealtimeSheetsPayload> {
-  const res = await fetch('/api/sheets/data', { cache: 'no-store' });
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    throw new Error(
-      `เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ (${res.status}) ไม่พบ API /api/sheets/data`
+interface GvizCell {
+  v?: unknown;
+  f?: string;
+}
+
+interface GvizResponse {
+  table?: {
+    cols?: Array<{ id?: string; label?: string; type?: string }>;
+    rows?: Array<{ c?: Array<GvizCell | null> }>;
+    parsedNumHeaders?: number;
+  };
+}
+
+function gvizCellToString(cell: GvizCell | null | undefined): string {
+  if (!cell || cell.v === null || cell.v === undefined) return '';
+  if (typeof cell.v === 'string') {
+    const dateMatch = cell.v.match(
+      /^Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+),(\d+))?\)$/
     );
+    if (dateMatch) {
+      if (cell.f) return cell.f.trim();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const y = Number(dateMatch[1]);
+      const m = Number(dateMatch[2]) + 1;
+      const d = Number(dateMatch[3]);
+      const h = Number(dateMatch[4] ?? 0);
+      const min = Number(dateMatch[5] ?? 0);
+      const s = Number(dateMatch[6] ?? 0);
+      return `${y}-${pad(m)}-${pad(d)} ${pad(h)}:${pad(min)}:${pad(s)}`;
+    }
+    return cell.v.trim();
   }
-  const payload = await res.json();
+  if (typeof cell.v === 'number') {
+    return String(cell.v);
+  }
+  return String(cell.v).trim();
+}
+
+function gvizCellToNumber(cell: GvizCell | null | undefined): number {
+  if (!cell || cell.v === null || cell.v === undefined) return 0;
+  const n = Number(cell.v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+async function fetchDirectGvizSheet(sheetName: string): Promise<{
+  headers: string[];
+  rows: Array<Array<GvizCell | null>>;
+}> {
+  const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(
+    sheetName
+  )}&_t=${Date.now()}`;
+
+  const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) {
-    throw new Error(payload?.error || 'ไม่สามารถเชื่อมต่อข้อมูล Google Sheets แบบเรียลไทม์ได้');
+    throw new Error(`Google Sheets returned HTTP ${res.status} for ${sheetName}`);
   }
-  return payload as RealtimeSheetsPayload;
+
+  const text = await res.text();
+  const startIdx = text.indexOf('{');
+  const endIdx = text.lastIndexOf('}');
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    throw new Error(`ไม่สามารถอ่านข้อมูลชีท ${sheetName} จาก Google Sheets ได้`);
+  }
+
+  const parsed = JSON.parse(text.slice(startIdx, endIdx + 1)) as GvizResponse;
+  const table = parsed.table;
+  if (!table) {
+    return { headers: [], rows: [] };
+  }
+
+  const cols = (table.cols ?? []).map((c) => (c.label || '').trim().toLowerCase());
+  const rawRows = (table.rows ?? []).map((r) => r.c ?? []);
+  const parsedNumHeaders = table.parsedNumHeaders ?? 0;
+
+  if (parsedNumHeaders >= 1) {
+    return { headers: cols, rows: rawRows };
+  }
+
+  if (rawRows.length > 0) {
+    const firstRowText = rawRows[0].map((c) => gvizCellToString(c).toLowerCase());
+    const looksLikeHeader =
+      firstRowText.includes('st_id') ||
+      firstRowText.includes('log_id') ||
+      firstRowText.includes('dob');
+    if (looksLikeHeader) {
+      return { headers: firstRowText, rows: rawRows.slice(1) };
+    }
+  }
+
+  return { headers: cols, rows: rawRows };
+}
+
+function buildDirectColIndex(headers: string[], defaults: string[]): Record<string, number> {
+  const map: Record<string, number> = {};
+  defaults.forEach((key, idx) => {
+    const found = headers.indexOf(key);
+    map[key] = found !== -1 ? found : idx;
+  });
+  return map;
+}
+
+async function fetchDirectFromGoogleSheets(): Promise<RealtimeSheetsPayload> {
+  const [memberSheet, logSheet] = await Promise.all([
+    fetchDirectGvizSheet('MEMBER'),
+    fetchDirectGvizSheet('ASSESSMENT_LOG'),
+  ]);
+
+  const mCols = buildDirectColIndex(memberSheet.headers, [
+    'st_id',
+    'prefix',
+    'name',
+    'lname',
+    'dob',
+    'email',
+    'course',
+  ]);
+
+  const members: Member[] = memberSheet.rows
+    .map((row): Member | null => {
+      const stId = gvizCellToString(row[mCols.st_id]);
+      if (!stId) return null;
+      const rawDob = gvizCellToString(row[mCols.dob]);
+      const dob = /^\d{7}$/.test(rawDob) ? rawDob.padStart(8, '0') : rawDob;
+      return {
+        st_id: stId,
+        prefix: gvizCellToString(row[mCols.prefix]),
+        name: gvizCellToString(row[mCols.name]),
+        lname: gvizCellToString(row[mCols.lname]),
+        dob,
+        email: gvizCellToString(row[mCols.email]),
+        course: gvizCellToString(row[mCols.course]),
+      };
+    })
+    .filter((item): item is Member => item !== null);
+
+  const lCols = buildDirectColIndex(logSheet.headers, [
+    'log_id',
+    'st_id',
+    'date_time',
+    'q1',
+    'q2',
+    'q3',
+    'q4',
+    'q5',
+    'total_score',
+    'result_text',
+  ]);
+
+  const assessmentLogs: AssessmentLog[] = logSheet.rows
+    .map((row, idx): AssessmentLog | null => {
+      const stId = gvizCellToString(row[lCols.st_id]);
+      if (!stId) return null;
+      const logId = gvizCellToString(row[lCols.log_id]) || `ROW-${idx + 1}`;
+      const q1 = gvizCellToNumber(row[lCols.q1]);
+      const q2 = gvizCellToNumber(row[lCols.q2]);
+      const q3 = gvizCellToNumber(row[lCols.q3]);
+      const q4 = gvizCellToNumber(row[lCols.q4]);
+      const q5 = gvizCellToNumber(row[lCols.q5]);
+      const rawTotal = gvizCellToString(row[lCols.total_score]);
+      const totalScore = rawTotal !== '' ? Number(rawTotal) : q1 + q2 + q3 + q4 + q5;
+      const rawResult = gvizCellToString(row[lCols.result_text]);
+      return {
+        log_id: logId,
+        st_id: stId,
+        date_time: gvizCellToString(row[lCols.date_time]),
+        q1,
+        q2,
+        q3,
+        q4,
+        q5,
+        total_score: totalScore,
+        result_text: normalizeStressLabel(rawResult, totalScore),
+      };
+    })
+    .filter((item): item is AssessmentLog => item !== null);
+
+  return {
+    members,
+    assessmentLogs,
+    syncedAt: new Date().toISOString(),
+  };
+}
+
+export async function fetchPublicRealtimeData(): Promise<RealtimeSheetsPayload> {
+  // Try backend /api/sheets/data first; if unavailable (e.g. static Vercel build), fall back directly to Google Sheets gviz endpoint
+  try {
+    const res = await fetch('/api/sheets/data', { cache: 'no-store' });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      return (await res.json()) as RealtimeSheetsPayload;
+    }
+  } catch {
+    // Fall through to direct browser Google Sheets fetch
+  }
+
+  return fetchDirectFromGoogleSheets();
 }
 
 export interface SpreadsheetMetadata {

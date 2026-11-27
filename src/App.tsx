@@ -390,6 +390,24 @@ export default function App() {
       <main id="top" className="flex-1">
         {!currentMember ? (
           <>
+            {dataError && (
+              <div className="mx-auto mt-6 max-w-[1200px] px-4 sm:px-6 lg:px-8">
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
+                >
+                  <span>{dataError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadSheetsData(false)}
+                    className="h-9 rounded-lg border border-rose-300 bg-white px-3 text-xs font-semibold text-rose-800 hover:bg-rose-100 whitespace-nowrap"
+                  >
+                    ลองเชื่อมต่ออีกครั้ง
+                  </button>
+                </div>
+              </div>
+            )}
+
             <LoginSection
               members={members}
               isLoadingData={isLoadingData}
