@@ -211,6 +211,77 @@ export async function fetchPublicRealtimeData(): Promise<RealtimeSheetsPayload> 
   return fetchDirectFromGoogleSheets();
 }
 
+export async function checkAppsScriptConfigured(): Promise<boolean> {
+  const clientUrl = (import.meta.env.VITE_APPS_SCRIPT_URL as string | undefined)?.trim();
+  if (clientUrl) return true;
+
+  try {
+    const res = await fetch('/api/sheets/write', { cache: 'no-store' });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const json = (await res.json()) as { appsScriptConfigured?: boolean };
+      return Boolean(json.appsScriptConfigured);
+    }
+  } catch {
+    // Ignore if serverless endpoint unavailable
+  }
+  return false;
+}
+
+export async function writeViaAppsScript(
+  action: 'register_member' | 'save_assessment',
+  data: Member | AssessmentLog
+): Promise<{ handled: boolean }> {
+  try {
+    const res = await fetch('/api/sheets/write', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, data }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+
+    if (res.status !== 501 && contentType.includes('application/json')) {
+      const payload = (await res.json()) as { error?: string; message?: string };
+      if (!res.ok) {
+        throw new Error(payload.message || 'บันทึกข้อมูลลง Google Sheets ไม่สำเร็จ');
+      }
+      return { handled: true };
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message && !err.message.includes('Failed to fetch')) {
+      throw err;
+    }
+  }
+
+  const clientUrl = (import.meta.env.VITE_APPS_SCRIPT_URL as string | undefined)?.trim();
+  if (!clientUrl) {
+    return { handled: false };
+  }
+
+  const directRes = await fetch(clientUrl, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action, data }),
+  });
+
+  const text = await directRes.text();
+  let parsed: { status?: string; message?: string };
+  try {
+    parsed = JSON.parse(text) as { status?: string; message?: string };
+  } catch {
+    throw new Error(
+      'ไม่สามารถบันทึกผ่าน Google Apps Script ได้ กรุณาตรวจสอบว่า Deploy Web App เป็น "Anyone" และใช้ URL /exec'
+    );
+  }
+
+  if (parsed.status === 'error') {
+    throw new Error(parsed.message || 'บันทึกข้อมูลลง Google Sheets ไม่สำเร็จ');
+  }
+
+  return { handled: true };
+}
+
 export interface SpreadsheetMetadata {
   title: string;
   sheetTitles: string[];

@@ -10,11 +10,13 @@ import {
   SpreadsheetMetadata,
   appendAssessmentLog,
   appendMember,
+  checkAppsScriptConfigured,
   ensureSheetStructure,
   fetchAssessmentLogs,
   fetchMembers,
   fetchPublicRealtimeData,
   fetchSpreadsheetMetadata,
+  writeViaAppsScript,
 } from './services/sheetsApi';
 import { AssessmentLog, Member, SPREADSHEET_ID } from './types/st5';
 import { LoginSection } from './components/LoginSection';
@@ -53,6 +55,7 @@ export default function App() {
 
   const [pendingMutation, setPendingMutation] = useState<PendingMutation | null>(null);
   const [isSubmittingMutation, setIsSubmittingMutation] = useState<boolean>(false);
+  const [appsScriptConfigured, setAppsScriptConfigured] = useState<boolean>(false);
 
   const loadSheetsData = useCallback(async (silent = false) => {
     const token = getAccessToken();
@@ -118,6 +121,7 @@ export default function App() {
     );
 
     void loadSheetsData(false);
+    void checkAppsScriptConfigured().then(setAppsScriptConfigured);
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -163,6 +167,25 @@ export default function App() {
     setDataError(null);
 
     try {
+      const appsScriptResult =
+        pendingMutation.type === 'register_member'
+          ? await writeViaAppsScript('register_member', pendingMutation.member)
+          : await writeViaAppsScript('save_assessment', pendingMutation.log);
+
+      if (appsScriptResult.handled) {
+        if (pendingMutation.type === 'register_member') {
+          await loadSheetsData(true);
+          setCurrentMember(pendingMutation.member);
+          setSavedResult(null);
+          setActiveView('assessment');
+        } else {
+          setSavedResult(pendingMutation.log);
+          await loadSheetsData(true);
+        }
+        setPendingMutation(null);
+        return;
+      }
+
       let token = getAccessToken();
       if (!token) {
         const authResult = await googleSignIn();
@@ -204,8 +227,12 @@ export default function App() {
       if (err instanceof SheetsApiError && err.status === 401) {
         clearCachedToken();
       }
-      const message =
+      let message =
         err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการบันทึกข้อมูลลง Google Sheets';
+      if (err instanceof SheetsApiError && err.status === 403) {
+        message =
+          'บัญชี Google นี้ไม่มีสิทธิ์แก้ไขชีท กรุณาตั้งค่า APPS_SCRIPT_URL จากไฟล์ Code.gs ใน Vercel เพื่อให้ทุกคนลงทะเบียนและบันทึกผลได้โดยไม่ต้องขอสิทธิ์แก้ไขชีท';
+      }
       setDataError(message);
       setPendingMutation(null);
     } finally {
@@ -213,7 +240,7 @@ export default function App() {
     }
   };
 
-  const hasWriteToken = Boolean(getAccessToken());
+  const hasWriteToken = appsScriptConfigured || Boolean(getAccessToken());
 
   let modalTitle = '';
   let modalDesc = '';

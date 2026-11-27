@@ -2,6 +2,10 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getRealtimeSheetsPayload } from './api/sheets/data.ts';
+import {
+  forwardWriteToAppsScript,
+  getConfiguredAppsScriptUrl,
+} from './api/sheets/write.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +25,25 @@ async function startServer() {
       const message =
         error instanceof Error ? error.message : 'ไม่สามารถดึงข้อมูลจาก Google Sheets ได้';
       res.status(502).json({ error: message });
+    }
+  });
+
+  app.get('/api/sheets/write', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      appsScriptConfigured: Boolean(getConfiguredAppsScriptUrl()),
+    });
+  });
+
+  app.post('/api/sheets/write', async (req, res) => {
+    try {
+      const result = await forwardWriteToAppsScript(req.body ?? {});
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(result.status).json(result.payload);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'ไม่สามารถส่งข้อมูลไปยัง Google Apps Script ได้';
+      res.status(502).json({ error: 'PROXY_ERROR', message });
     }
   });
 
