@@ -52,6 +52,21 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      throw new Error(
+        `โดเมน "${host}" ยังไม่ได้รับอนุญาตใน Firebase Authentication กรุณาเพิ่ม "${host}" ใน Firebase Console > Authentication > Settings > Authorized domains`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป Google กรุณาอนุญาต Pop-up แล้วลองใหม่อีกครั้ง');
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('ยกเลิกการยืนยันบัญชี Google ก่อนเสร็จสิ้น');
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

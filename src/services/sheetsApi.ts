@@ -15,6 +15,12 @@ export interface RealtimeSheetsPayload {
 
 export async function fetchPublicRealtimeData(): Promise<RealtimeSheetsPayload> {
   const res = await fetch('/api/sheets/data', { cache: 'no-store' });
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      `เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ (${res.status}) ไม่พบ API /api/sheets/data`
+    );
+  }
   const payload = await res.json();
   if (!res.ok) {
     throw new Error(payload?.error || 'ไม่สามารถเชื่อมต่อข้อมูล Google Sheets แบบเรียลไทม์ได้');
