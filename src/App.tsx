@@ -235,6 +235,7 @@ export default function App() {
       }
       setDataError(message);
       setPendingMutation(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setIsSubmittingMutation(false);
     }

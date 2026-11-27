@@ -1,4 +1,5 @@
 import {
+  APPS_SCRIPT_EXEC_URL,
   AssessmentLog,
   Member,
   SPREADSHEET_ID,
@@ -197,7 +198,7 @@ async function fetchDirectFromGoogleSheets(): Promise<RealtimeSheetsPayload> {
 }
 
 export async function fetchPublicRealtimeData(): Promise<RealtimeSheetsPayload> {
-  // Try backend /api/sheets/data first; if unavailable (e.g. static Vercel build), fall back directly to Google Sheets gviz endpoint
+  // 1. Try backend /api/sheets/data first
   try {
     const res = await fetch('/api/sheets/data', { cache: 'no-store' });
     const contentType = res.headers.get('content-type') || '';
@@ -205,14 +206,47 @@ export async function fetchPublicRealtimeData(): Promise<RealtimeSheetsPayload> 
       return (await res.json()) as RealtimeSheetsPayload;
     }
   } catch {
-    // Fall through to direct browser Google Sheets fetch
+    // Fall through
   }
 
+  // 2. Try Apps Script Web App directly if configured
+  const scriptUrl =
+    (import.meta.env.VITE_APPS_SCRIPT_URL as string | undefined)?.trim() ||
+    APPS_SCRIPT_EXEC_URL.trim();
+  if (scriptUrl) {
+    try {
+      const res = await fetch(`${scriptUrl}?_t=${Date.now()}`, {
+        cache: 'no-store',
+        redirect: 'follow',
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          status?: string;
+          members?: Member[];
+          assessmentLogs?: AssessmentLog[];
+          syncedAt?: string;
+        };
+        if (json.status === 'ok' && Array.isArray(json.members) && Array.isArray(json.assessmentLogs)) {
+          return {
+            members: json.members,
+            assessmentLogs: json.assessmentLogs,
+            syncedAt: json.syncedAt || new Date().toISOString(),
+          };
+        }
+      }
+    } catch {
+      // Fall through to gviz
+    }
+  }
+
+  // 3. Fallback directly to Google Sheets gviz endpoint
   return fetchDirectFromGoogleSheets();
 }
 
 export async function checkAppsScriptConfigured(): Promise<boolean> {
-  const clientUrl = (import.meta.env.VITE_APPS_SCRIPT_URL as string | undefined)?.trim();
+  const clientUrl =
+    (import.meta.env.VITE_APPS_SCRIPT_URL as string | undefined)?.trim() ||
+    APPS_SCRIPT_EXEC_URL.trim();
   if (clientUrl) return true;
 
   try {
@@ -253,7 +287,9 @@ export async function writeViaAppsScript(
     }
   }
 
-  const clientUrl = (import.meta.env.VITE_APPS_SCRIPT_URL as string | undefined)?.trim();
+  const clientUrl =
+    (import.meta.env.VITE_APPS_SCRIPT_URL as string | undefined)?.trim() ||
+    APPS_SCRIPT_EXEC_URL.trim();
   if (!clientUrl) {
     return { handled: false };
   }

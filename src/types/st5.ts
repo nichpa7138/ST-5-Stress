@@ -1,4 +1,6 @@
 export const SPREADSHEET_ID = '18sqvajQhwu2UuF0HZewAdsveTLzJ280yDryJ9bKUsOM';
+export const APPS_SCRIPT_EXEC_URL =
+  'https://script.google.com/macros/s/AKfycbzaLERrc0AyxPySM2zx8wkBLxXUvr-slIp-TjqOv250pCkXBCCGGIZ9gNQi8oRAShKxPg/exec';
 
 export const COURSES = ['ปวส.เวชระเบียน', 'วทบ.เวชระเบียน'] as const;
 export type CourseType = (typeof COURSES)[number];

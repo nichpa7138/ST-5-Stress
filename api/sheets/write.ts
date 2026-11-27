@@ -14,11 +14,14 @@ interface VercelLikeResponse {
   json: (body: unknown) => void;
 }
 
+const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbzaLERrc0AyxPySM2zx8wkBLxXUvr-slIp-TjqOv250pCkXBCCGGIZ9gNQi8oRAShKxPg/exec';
+
 export function getConfiguredAppsScriptUrl(): string {
   return (
     process.env.APPS_SCRIPT_URL?.trim() ||
     process.env.VITE_APPS_SCRIPT_URL?.trim() ||
-    ''
+    DEFAULT_APPS_SCRIPT_URL
   );
 }
 
